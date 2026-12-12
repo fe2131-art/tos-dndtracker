@@ -1,0 +1,164 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # D&D Collection Tracker 4.1.0 is a
+    # self-hosted bookshelf for a
+    # tabletop role-playing book
+    # collection: browse the built-in
+    # bibliographic catalogue by
+    # edition, track the printings
+    # you own, link your own PDFs,
+    # search inside them (local OCR)
+    # and export or back up your
+    # collection. Packaged unmodified
+    # from the upstream author's
+    # Docker Hub image
+    # hematic/dnd-collection-tracker:4.1.0,
+    # version-pinned for amd64 and
+    # arm64 (verified from the
+    # Docker Hub API), not latest.
+    # Upstream normally runs the web
+    # app and the PDF/OCR worker as
+    # two containers from this same
+    # image; this package runs both
+    # processes in one container (see
+    # the entrypoint below), so no
+    # external database or service is
+    # needed. State is a single
+    # SQLite database.
+    # Unofficial fan project: this
+    # app is not affiliated with or
+    # endorsed by Wizards of the
+    # Coast. Dungeons & Dragons and
+    # D&D are trademarks of Wizards
+    # of the Coast LLC. The built-in
+    # catalogue is bibliographic
+    # metadata only; it contains no
+    # PDFs and no cover art. Only
+    # add PDFs you have purchased or
+    # otherwise have the right to use.
+    # Licence: MIT (upstream LICENSE
+    # bundled verbatim as
+    # upstream-LICENSE.txt); the app
+    # is a project of hematic.
+    # Bundled dependencies keep
+    # their own licences.
+    image: hematic/dnd-collection-tracker:4.1.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # Two mounts, both inside the
+    # single app data folder:
+    # data holds the SQLite database
+    # (tracker.db), uploaded covers
+    # and the PDF text index; pdfs
+    # is where you put your own PDF
+    # files with the TOS file
+    # manager. The pdfs mount is
+    # read-only, so the app can read,
+    # index and serve your PDFs but
+    # never modifies or moves them.
+    # Privacy: your collection
+    # records, notes, purchase
+    # details, bookmarks, covers and
+    # the indexed text of your PDFs
+    # stay in the app data folder
+    # only. Keep that folder and any
+    # backup of it private; deleting
+    # it deletes the database and
+    # index, and deleting the pdfs
+    # folder deletes your PDF files.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+      - /Volume1/DockerAppData/__APP_ID__/pdfs:/pdfs:ro
+    # Web interface:
+    # http://<NAS>:18667/
+    # (8000 inside the container).
+    # No other port is published.
+    # Authentication, verified live:
+    # this package has NO login, like
+    # the upstream local-only setup.
+    # Anyone who can reach port
+    # 18667 can view and edit the
+    # whole collection, open linked
+    # PDFs and download a backup;
+    # there is no read-only share
+    # link in this configuration.
+    # Keep it on your trusted LAN
+    # only and never publish port
+    # 18667 to the internet or
+    # forward it from your router.
+    # Optional OIDC login and
+    # access groups exist upstream
+    # but need an external identity
+    # provider, so they are not
+    # configured here.
+    ports:
+      - "18667:8000"
+    # No secret is written in this
+    # file and none is needed: there
+    # is no account, password or API
+    # key in this configuration.
+    # The interactive API docs are
+    # disabled. Third-party API
+    # disclosure: the server sends
+    # nothing to any external API
+    # or telemetry service in this
+    # configuration; catalogue,
+    # indexing and OCR all run
+    # locally. Store links you save
+    # yourself (for example a DMs
+    # Guild product page) only open
+    # in your browser when you click
+    # them.
+    environment:
+      - DND_TRACKER_ROLE=web
+      - DND_TRACKER_DATA=/data
+      - DND_TRACKER_PDF_ROOT=/pdfs
+      - DND_TRACKER_ENABLE_API_DOCS=false
+    # Runs as the image's own
+    # non-root tracker user
+    # (uid/gid 1000). No privileged
+    # mode, no extra capabilities
+    # and no docker socket are
+    # needed. The app writes only
+    # to the data folder above.
+    user: "1000:1000"
+    # Wrapper: start the upstream
+    # PDF/OCR worker in the
+    # background under a small
+    # supervisor loop, then exec the
+    # upstream web server unchanged.
+    # The loop matters after a fast
+    # restart: the worker queue
+    # lease lasts 60 seconds, so a
+    # worker that starts while the
+    # previous lease is still valid
+    # exits and is retried every 10
+    # seconds until it can claim
+    # the queue (verified live).
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        while true; do python -m app.pdf_worker; echo "pdf worker exited, retrying in 10s"; sleep 10; done &
+        exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-server-header
+    # Healthcheck: the upstream
+    # health check module shipped
+    # in the image; with
+    # DND_TRACKER_ROLE=web it
+    # requests the app's own
+    # /healthz endpoint on
+    # 127.0.0.1:8000 (verified live
+    # that it answers ok).
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18667
+    protocol: http
